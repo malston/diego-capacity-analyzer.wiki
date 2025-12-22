@@ -1,7 +1,5 @@
 A quick reference for explaining dashboard metrics to customers.
 
----
-
 ## Key Metrics Cards
 
 | Metric | What It Means | Customer Talking Point |
@@ -45,7 +43,7 @@ The Dashboard shows what you have (raw infrastructure). The Scenario Analysis sh
 
 This is calculated from **apps**, not cells:
 
-```
+```text
 For each app:
   Requested Total = requested_mb × instances
   Actual Total = actual_mb × instances
@@ -70,7 +68,7 @@ Wasted = Sum(Requested Total) - Sum(Actual Total)
 
 **Live Data Source: CF Log Cache**
 
-```
+```text
 Diego Container → Garden → Loggregator → Log Cache → Backend → Frontend
 ```
 
@@ -430,15 +428,17 @@ The big "Will It Fit?" answer at the top:
 
 ### N-1 Capacity (Shield icon)
 
-**What it measures:** Utilization if you lose one cell (host failure scenario).
+**What it measures:** Infrastructure utilization relative to N-1 host capacity. Can all Diego cell VMs and platform VMs fit on the remaining ESXi hosts if one host fails?
 
 | Value | Status | Meaning |
 |-------|--------|---------|
-| **< 75%** | Good | Safe headroom for failure |
-| **75-85%** | Warning | Tight - may struggle under failure |
-| **> 85%** | Critical | Cannot survive cell loss |
+| **< 75%** | Good | Safe headroom - vSphere HA can restart all VMs after host failure |
+| **75-85%** | Warning | Tight - may struggle to restart all VMs after host failure |
+| **> 85%** | Critical | At risk - insufficient host capacity to survive a host failure |
 
-**Customer explanation:** "N-1 means we assume one cell fails. This gauge shows if your remaining cells can absorb that cell's workload. If N-1 is red, a single host failure could cascade into app downtime."
+**Customer explanation:** "N-1 protection means if any single ESXi host fails, vSphere HA must be able to restart all VMs on the remaining hosts. This gauge shows what percentage of N-1 capacity your Diego cells and platform VMs consume. If it's above 85%, a host failure could mean some VMs can't restart - and that includes your Diego cells running apps."
+
+**Key distinction:** N-1 is about **host** failure (ESXi/infrastructure level), not **cell** failure (Diego VM level). Fault Impact (below) measures the app-level blast radius when a single Diego cell fails.
 
 ### Memory Utilization (Activity icon)
 
@@ -623,10 +623,11 @@ Contextual guidance based on the analysis:
 
 ## Scenario Analysis Formulas
 
-```
+```text
 App Capacity = (Cell Memory × Cell Count) × (1 - Overhead%)
 
-N-1 Utilization = Total App Memory / ((Cell Count - 1) × Cell Memory × (1 - Overhead%))
+N-1 Host Capacity = (Host Count - 1) × Memory per Host
+N-1 Utilization = (Total Cell Memory + Platform VMs Memory) / N-1 Host Capacity × 100
 
 Free Chunks = floor((Total Available Memory) / 4GB)
 
@@ -634,6 +635,8 @@ Fault Impact = Total App Instances / Cell Count
 
 TPS = interpolated from TPS curve based on cell count
 ```
+
+**Note on N-1:** The N-1 calculation is based on ESXi **host** count, not Diego cell count. This measures whether vSphere HA can restart all VMs if one host fails.
 
 ---
 
