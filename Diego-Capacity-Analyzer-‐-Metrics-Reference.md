@@ -1,95 +1,19 @@
-A quick reference for explaining dashboard metrics to customers.
+# UI Guide - Understanding the Dashboard
+
+A quick reference explaining what each metric and visualization means.
+
+> **Tip:** Most metrics and gauges have hover tooltips in the UI. Hover over any metric to see a brief explanation.
+
+---
 
 ## Key Metrics Cards
 
-| Metric | What It Means | Customer Talking Point |
-|--------|---------------|------------------------|
-| **Total Cells** | Number of Diego cells (VMs that run app containers) | "This is your raw compute capacity - more cells means more room for workloads" |
-| **Utilization %** | Percentage of total memory actively consumed by running apps (see calculation below) | "This shows how efficiently you're using what you've paid for. Below 50% means opportunity to consolidate; above 80% means you're running hot" |
-| **Avg CPU %** | Average processor load across all cells | "Sustained >70% means apps are competing for CPU cycles - you'll see latency increase" |
-| **Unused Memory** | Memory apps reserved but aren't actually using (see calculation below) | "This is allocated capacity that apps aren't currently consuming - may be an optimization opportunity" |
-
-### How Total Memory Is Calculated
-
-**Total Memory** = Sum of `memory_mb` across all Diego cells (filtered by isolation segment if selected)
-
-Each cell's `memory_mb` is the **raw VM capacity** - what the Diego cell VM was sized to in BOSH/vSphere.
-
-**Example:**
-
-| Cell | VM Memory |
-|------|-----------|
-| diego_cell/0 | 16,384 MB |
-| diego_cell/1 | 16,384 MB |
-| diego_cell/2 | 32,768 MB |
-| **Total** | **65,536 MB (64 GB)** |
-
-### Raw Capacity vs App-Available Capacity
-
-| Tab | Capacity Used | Notes |
-|-----|---------------|-------|
-| **Dashboard** | Raw VM capacity | Does NOT subtract system overhead |
-| **Scenario Analysis** | App-available capacity | Subtracts overhead % (default 7%) |
-
-**Why the difference?**
-
-The Dashboard shows what you have (raw infrastructure). The Scenario Analysis shows what apps can actually use after Diego/Garden reserves memory for itself.
-
-**Customer clarification:** "The Dashboard utilization is based on total VM memory. In reality, about 7% is reserved for system overhead, so app-available capacity is slightly less. The Scenario Analysis tab accounts for this."
-
-### How Unused Memory Is Calculated
-
-**Unused Memory** = Total Requested − Total Actually Used
-
-This is calculated from **apps**, not cells:
-
-```text
-For each app:
-  Requested Total = requested_mb × instances
-  Actual Total = actual_mb × instances
-
-Wasted = Sum(Requested Total) - Sum(Actual Total)
-```
-
-**Example:**
-
-| App | Instances | Requested/Instance | Actual/Instance | Total Requested | Total Used | Wasted |
-|-----|-----------|-------------------|-----------------|-----------------|------------|--------|
-| api-gateway | 4 | 1024 MB | 780 MB | 4,096 MB | 3,120 MB | 976 MB |
-| auth-service | 3 | 512 MB | 420 MB | 1,536 MB | 1,260 MB | 276 MB |
-| web-ui | 6 | 768 MB | 580 MB | 4,608 MB | 3,480 MB | 1,128 MB |
-| **Total** | | | | **10,240 MB** | **7,860 MB** | **2,380 MB** |
-
-**Key insight:** This is memory apps *reserved* (their CF memory quota set via `cf push -m` or manifest) but aren't *consuming* at runtime. Diego won't schedule other apps into this space because it's allocated - it's "claimed but idle" capacity.
-
-**Customer clarification:** "Unused memory isn't necessarily bad - it's headroom for your apps to spike. But if apps consistently use only 50% of what they requested, you're paying for capacity that's never consumed. That's the right-sizing opportunity."
-
-### Where Does Actual Memory Data Come From?
-
-**Live Data Source: CF Log Cache**
-
-```text
-Diego Container → Garden → Loggregator → Log Cache → Backend → Frontend
-```
-
-| Component | Role |
-|-----------|------|
-| **Garden** | Container runtime - tracks real memory consumption per container |
-| **Loggregator** | Collects and forwards container metrics |
-| **Log Cache** | Stores recent metrics (queryable via API) |
-| **Backend** | Queries `log-cache.sys.<domain>/api/v1/read/{appGUID}` |
-
-The backend:
-
-1. Fetches `memory` or `memory_bytes` gauge metrics (last 5 minutes)
-2. Averages values across instances and time window
-3. Converts from bytes to MB
-
-**Fallback behavior:** If Log Cache is unavailable or returns no data, `actual_mb` defaults to `requested_mb` (the quota). This means you'll see 0% waste for those apps.
-
-**Mock data:** The sample data in the frontend uses illustrative values, not real metrics.
-
-**Customer clarification:** "Actual memory comes from real-time container metrics. Diego's Garden runtime tracks what each container is actually consuming, and we pull that from Log Cache. If you're seeing actual equal to requested for all apps, Log Cache might not be returning data - check that Loggregator is healthy."
+| Metric | What It Means |
+|--------|---------------|
+| **Total Cells** | Number of Diego cells (VMs that run app containers). More cells = more capacity for workloads. |
+| **Utilization %** | Percentage of total memory actively being used by running apps. Low = underutilized infrastructure. High (>80%) = risk of capacity exhaustion. |
+| **Avg CPU %** | Average processor load across cells. Sustained >70% indicates CPU contention risk - apps compete for cycles and slow down. |
+| **Unused Memory** | Memory apps reserved but aren't using. This is "paid for but idle" capacity that could be reclaimed through right-sizing. |
 
 ---
 
@@ -97,45 +21,38 @@ The backend:
 
 | Column | What It Means |
 |--------|---------------|
-| **Cell** | Diego cell VM name (e.g., `diego_cell/0`) |
-| **Segment** | Isolation segment - used to separate workloads (prod, dev, compliance, etc.) |
-| **Capacity** | Total memory on this cell (VM size) |
-| **Allocated** | Memory reserved by apps scheduled here (sum of memory quotas) |
-| **Used** | Memory actually consumed by running processes |
-| **CPU %** | Current CPU utilization. Color-coded: green <50%, amber 50-70%, red >70% |
-| **Utilization Bar** | Visual of Used/Capacity - how "full" the cell is |
+| **Cell** | The Diego cell VM name (e.g., `diego_cell/0`) |
+| **Segment** | Isolation segment the cell belongs to - used to separate workloads (e.g., prod vs dev) |
+| **Capacity** | Total memory available on this cell (what the VM was sized to) |
+| **Allocated** | Memory reserved by apps scheduled to this cell (sum of app memory quotas) |
+| **Used** | Memory actually consumed by running processes (always ≤ Allocated) |
+| **CPU %** | Current CPU utilization on this cell. Color-coded: 🟢 <50%, 🟡 50-70%, 🔴 >70% |
+| **Utilization Bar** | Visual representation of Used/Capacity. Shows how "full" the cell is. |
 
-### Key Insight: Allocated vs Used Gap
-
-The difference between Allocated and Used represents per-cell waste:
-
-- **Allocated = 12 GB, Used = 9 GB** means 3 GB is reserved but idle
-- This is memory no other app can use, even though it's not being consumed
+**Key insight:** The gap between Allocated and Used = memory apps requested but aren't consuming. This is per-cell waste.
 
 ---
 
 ## Cell Capacity Chart (Stacked Bar)
 
-| Segment Color | What It Represents |
-|---------------|-------------------|
-| **Blue (Used)** | Memory actively consumed by app processes |
-| **Green (Allocated unused)** | Reserved by apps but sitting idle |
-| **Gray (Available)** | Free capacity for new apps |
+| Segment | What It Means |
+|---------|---------------|
+| **Used (blue)** | Memory actively consumed by app processes |
+| **Allocated unused (green)** | Reserved by apps but sitting idle |
+| **Available (gray)** | Free capacity - room for new apps |
 
-### Reading the Chart
-
-- **Lots of green?** Apps are over-provisioned - right-sizing opportunity
-- **Little gray?** Running hot - consider adding cells or right-sizing
-- **Uneven bars?** Workload imbalance - some cells overloaded while others idle
+**Reading the chart:**
+- Lots of green? Apps are over-provisioned - right-sizing opportunity
+- Little gray? Running hot - may need more cells or right-sizing
+- Uneven bars? Workload imbalance across cells
 
 ---
 
 ## Isolation Segments Pie Chart
 
-Shows cell distribution across segments. Use to answer:
-
-- "Do we have enough production capacity relative to dev?"
-- "Are segments sized appropriately for their workload?"
+Shows distribution of cells across segments. Helps answer:
+- "Do we have enough production capacity vs dev?"
+- "Are segments balanced appropriately?"
 - "Should we rebalance cells between segments?"
 
 ---
@@ -146,166 +63,371 @@ Apps appear here when they have >15% memory overhead (requested vs actual).
 
 | Column | What It Means |
 |--------|---------------|
-| **Overhead %** | Extra memory requested vs actually used. >30% = significant waste |
-| **Requested** | Memory quota set by developers |
-| **Actual Usage** | Memory consumed at runtime |
-| **Recommended** | Suggested quota: actual usage + 20% headroom |
-| **Savings/Instance** | Memory reclaimed per instance by right-sizing |
+| **App Name** | Application that's over-provisioned |
+| **Instances** | Number of running instances |
+| **Overhead %** | How much extra memory was requested vs actually used. >30% = significant waste |
+| **Requested** | Memory quota the app asks for (what developers set via `cf push -m`) |
+| **Actual Usage** | Memory the app actually consumes at runtime |
+| **Recommended** | Suggested quota (actual usage + 20% headroom) |
+| **Savings/Instance** | Memory you'd reclaim per instance by right-sizing |
 
-### Example Conversation
+**Example:** "This app requests 1024 MB but only uses 780 MB. Reduce quota to 936 MB (780 + 20% buffer) and reclaim 88 MB × instances."
 
-> "This app requests 1024 MB but only uses 780 MB. If you reduce the quota to 936 MB (actual + 20% buffer), you reclaim 88 MB per instance. With 4 instances, that's 352 MB back in your capacity pool."
-
-### Why 20% Buffer?
-
-The recommended value adds 20% headroom above actual usage to account for:
-
-- Memory spikes during peak load
-- Garbage collection overhead
-- Safety margin against OOM kills
+**Why 20% buffer?** Accounts for memory spikes, garbage collection, and safety margin against OOM kills.
 
 ---
 
-## What-If Mode (Dashboard Tab)
+## What-If Mode
 
-Toggle this on via the **What-If Mode** button (right of the Segment dropdown). It opens a panel asking: **"What if I enabled memory overcommit? How many more apps could I run?"**
+Toggle via the **What-If Mode** button. Explores: "What if I enabled memory overcommit?"
 
-### The Slider: Memory Overcommit Ratio
+| Metric | What It Means |
+|--------|---------------|
+| **Overcommit Ratio** | Memory multiplier. 1.0x = no overcommit. 1.5x = sell 50% more capacity than physically exists. |
+| **New Capacity** | Virtual capacity after applying overcommit ratio |
+| **Current Instances** | How many app instances are running now |
+| **Additional Capacity** | How many more 512MB instances could fit with overcommit |
 
-| Value | What It Means |
+### Overcommit Risk Levels
+
+| Ratio | Risk | Typical Use |
+|-------|------|-------------|
+| **1.0-1.3x** | Low | Production, mission-critical |
+| **1.5-2.0x** | Medium | Dev/test, well-understood workloads |
+| **2.0-3.0x** | High | Labs, demos, low-traffic environments |
+| **3.0x+** | Very High | Labs with minimal app utilization |
+
+**Warning:** Overcommit lets you pack more apps, but if apps spike memory simultaneously, you risk OOM kills. Use cautiously and monitor closely.
+
+**Real-world example:** A Small Footprint TPCF lab might run 3.75x overcommit (61 GB advertised on a 16 GB cell) because lab apps have minimal utilization. This would cause OOM kills under production traffic.
+
+---
+
+# Scenario Analysis Tab
+
+Answers: **"Will my workload fit if I change my cell configuration?"**
+
+---
+
+## Loading Infrastructure Data
+
+| Source | Description |
+|--------|-------------|
+| **Upload JSON** | Manual infrastructure data (clusters, cells, apps) |
+| **vSphere Live** | Real-time data from vSphere via backend |
+| **BOSH Live** | Real-time data from BOSH Director via backend |
+| **Sample Data** | Pre-loaded example datasets for demos |
+
+After loading data, a **Current Configuration** summary appears showing your existing cell count, size, and total capacity. This helps you understand what you're comparing against before proposing changes.
+
+---
+
+## Proposed Configuration
+
+### Cell Configuration
+
+| Input | What It Means |
 |-------|---------------|
-| **1.0x** | No overcommit - Diego only schedules apps up to physical capacity |
-| **1.5x** | Sell 50% more capacity than physically exists |
-| **2.0x** | Sell twice the physical capacity (high risk) |
+| **VM Size Preset** | Common cell sizes: Small (4 vCPU/32 GB), Medium (8/64), Large (16/128), or Custom |
+| **Cell Count** | Number of Diego cells in your proposed configuration |
+| **Memory Overhead %** | System memory reserved for Diego/Garden (default 7%) |
 
-**Slider range:** 1.0x to 2.0x. The tool caps at 2.0x because higher ratios are generally not recommended for production. Note that real deployments (especially labs) may run higher - see the "Lab Configuration Example" below showing 3.75x overcommit on constrained hardware.
+### CPU Configuration
 
-**What overcommit does:** Normally Diego won't schedule an app if total requested memory exceeds cell capacity. With overcommit, Diego pretends you have more memory than you do, betting that apps won't all use their full quota simultaneously.
+| Input | What It Means |
+|-------|---------------|
+| **Total Physical Cores** | Total pCPU cores available across all hosts |
+| **Total vCPUs** | Sum of vCPUs allocated to all Diego cells |
+| **Current vCPU:pCPU Ratio** | Shows the actual ratio based on your infrastructure |
+| **Target vCPU:pCPU Ratio** | Your target oversubscription ratio (1-16) |
 
-### How the Metrics Are Calculated
+The CPU configuration step displays your current ratio and lets you set a target. Risk level indicators help you understand the implications:
 
-```console
-Total Cell Memory = Sum of each cell's `memory_mb`
-New Capacity = Total Cell Memory × Overcommit Ratio
-Potential Instances = floor(New Capacity / 512MB)
-Additional Capacity = Potential Instances - Current Instances
+- **Conservative (≤4:1)**: Typical for general production workloads
+- **Moderate (4:1-8:1)**: Monitor CPU Ready time for contention
+- **Aggressive (>8:1)**: Requires active monitoring
+
+### Host Configuration (Optional)
+
+| Input | What It Means |
+|-------|---------------|
+| **Number of Hosts** | Physical ESXi hosts in your cluster |
+| **Memory per Host (GB)** | RAM per physical host |
+| **Cores per Host** | CPU cores per physical host |
+| **HA Admission Control %** | Cluster capacity reserved for HA failover |
+
+**Hypothetical App:** Add a theoretical app to see if it would fit. Enter instance count and memory per instance.
+
+---
+
+## Results: Capacity Gauges
+
+### N-1 Capacity
+
+Can all VMs fit on remaining hosts if one ESXi host fails?
+
+| Value | Status | Meaning |
+|-------|--------|---------|
+| **< 75%** | Good | Safe headroom for host failure |
+| **75-85%** | Warning | Tight - may struggle after host loss |
+| **> 85%** | Critical | Cannot survive a host failure |
+
+**Key insight:** N-1 is about **host** failure (losing all cells on one ESXi host), not individual cell failure. If you can survive losing ~30 cells at once (one host), you can easily handle BOSH rolling upgrades which only remove one cell at a time.
+
+### CPU Utilization (vCPU:pCPU Ratio)
+
+The vCPU:pCPU ratio shows how many virtual CPUs are allocated per physical CPU core.
+
+| Ratio | Risk Level | Meaning |
+|-------|------------|---------|
+| **≤ 4:1** | Conservative | Typical for general production workloads |
+| **4:1 - 8:1** | Moderate | Monitor CPU Ready time for contention |
+| **> 8:1** | Aggressive | Requires active monitoring; expect contention |
+
+**Note:** VMware's current guidance emphasizes monitoring actual CPU Ready Time (target <5%) rather than adhering to fixed ratio thresholds. The ratio indicators help you choose an initial configuration, but actual performance depends on workload characteristics.
+
+### Memory Utilization
+
+| Value | Status | Meaning |
+|-------|--------|---------|
+| **< 80%** | Good | Healthy headroom |
+| **80-90%** | Warning | Getting tight |
+| **> 90%** | Critical | Near capacity exhaustion |
+
+### Staging Capacity (Free Chunks)
+
+Available 4GB chunks for `cf push` staging operations.
+
+| Chunks | Status | Meaning |
+|--------|--------|---------|
+| **> 400** | Good | Plenty of staging capacity |
+| **200-400** | Warning | May queue during busy periods |
+| **< 200** | Critical | Deployment bottleneck likely |
+
+---
+
+## Results: TPS Performance
+
+**TPS = Tasks Per Second** - how fast Diego's scheduler can place app instances.
+
+| Cell Count | TPS | Notes |
+|------------|-----|-------|
+| 3 | ~1,964 | Peak efficiency |
+| 100 | ~1,389 | ~30% degradation |
+| 210 | ~104 | Severe degradation |
+
+**Why it matters:** More cells = more coordination overhead. If you need more capacity, consider larger cells instead of more cells to avoid scheduler bottlenecks.
+
+> **Note:** These values are modeled estimates, not live measurements. See [TPS Performance (Modeled)](#tps-performance-modeled) for methodology and customization options.
+
+---
+
+## Results: Metric Scorecards
+
+| Metric | What It Means | Good Direction |
+|--------|---------------|----------------|
+| **Cell Count** | Number of Diego cell VMs | Depends on strategy |
+| **App Capacity** | Total memory available for apps | Higher = more headroom |
+| **Fault Impact** | App instances displaced if one cell fails | Lower = smaller blast radius |
+| **Instances/Cell** | Average app instances per cell | Lower = more distributed |
+
+---
+
+## Host-Level Analysis
+
+The Host Analysis card shows physical infrastructure metrics for capacity planning.
+
+| Metric | What It Means |
+|--------|---------------|
+| **Total Hosts** | Physical ESXi hosts in the cluster |
+| **VMs per Host** | Average Diego cells per physical host |
+| **Host Memory Utilization** | Percentage of physical memory allocated to Diego cells |
+| **Host CPU Utilization** | Percentage of physical CPU cores allocated as vCPUs |
+| **HA Hosts Survived** | Number of host failures the cluster can tolerate |
+| **HA Status** | "ok" if cluster can survive at least 1 host failure |
+
+### HA Admission Control
+
+HA admission control reserves cluster capacity to ensure workloads can be restarted after host failures.
+
+| Percentage | Use Case |
+|------------|----------|
+| **0%** | Dev/test environments, no HA protection |
+| **15-20%** | Standard production, single host failure tolerance |
+| **25%** | High availability, can tolerate larger failures |
+| **>25%** | Mission-critical, multi-host failure tolerance |
+
+---
+
+## Bottleneck Analysis
+
+The Bottleneck card identifies which resource will be exhausted first.
+
+### Resource Exhaustion Order
+
+Resources are ranked by utilization percentage:
+
+```text
+Example:
+1. Memory (78% utilized) ← Constraining
+2. CPU (45% utilized)
+3. Disk (32% utilized)
 ```
 
-| Metric | Calculation | What It Tells You |
-|--------|-------------|-------------------|
-| **New Capacity** | Total cell memory × ratio | "Virtual" capacity after overcommit |
-| **Current Instances** | Count of running app instances | What you have now |
-| **Additional Capacity** | (New Capacity / 512MB) − Current | How many more apps could fit |
+The **constraining resource** is the one closest to capacity. Address this resource first before optimizing others.
 
-### The 512MB Assumption
+### Upgrade Recommendations
 
-The calculation assumes an "average" app instance uses 512MB. This is a rough estimate for quick math. Real-world apps vary widely (256MB to 4GB+), so treat this number as **directional, not precise**.
+Based on bottleneck analysis, the system suggests prioritized actions:
 
-**Example:** If the tool says "+200 instances," think "we could fit roughly 200 more small-to-medium apps" rather than exactly 200.
+| Recommendation | When Suggested |
+|----------------|----------------|
+| **Add Diego Cells** | When you need more capacity quickly |
+| **Resize Diego Cells** | When larger cells would be more efficient |
+| **Add Physical Hosts** | When infrastructure is the constraint |
 
-### Customer Guidance on Overcommit
+Each recommendation includes:
+- **Impact**: Specific improvement (e.g., "Adds 256 GB memory capacity")
+- **Priority**: 1 = most impactful, 3 = least impactful
 
-| Ratio | Risk Level | When to Use |
-|-------|------------|-------------|
-| **1.0x** | None | Mission-critical workloads, compliance requirements |
-| **1.2-1.3x** | Low | Well-understood workloads with predictable memory patterns |
-| **1.5x** | Medium | Dev/test environments, stateless apps that restart gracefully |
-| **2.0x** | High | Only with robust monitoring and auto-scaling; expect occasional OOM |
+---
 
-**Key risk:** If apps spike memory simultaneously, Diego will OOM-kill containers. Use overcommit only with good observability and understanding of workload patterns.
+## Overall Status Banner
 
-### When to Use What-If Mode
+| Status | Meaning |
+|--------|---------|
+| **✓ YES** (green) | Configuration meets all requirements |
+| **⚠ MAYBE** (amber) | Warnings to review before proceeding |
+| **✗ NO** (red) | Critical issues - adjust configuration |
 
-| Use Case | What You're Exploring |
-|----------|----------------------|
-| **Exploring density options** | "Could we fit more workloads without buying hardware?" |
-| **Understanding risk** | "What's the blast radius if we overcommit?" |
-| **Right-sizing decisions** | "Should we right-size apps first, or just overcommit?" |
-| **Capacity planning** | "How much buffer do we have before we need more cells?" |
+---
 
-### Customer Talking Point
+# Reference
 
-> "If you slide to 1.5x, you're telling Diego 'pretend we have 50% more memory.' That means we could theoretically run 50% more app instances. The catch: if all apps spike memory at once, you'll get OOM kills. This is a tradeoff between density and safety. Most customers start with right-sizing before considering overcommit."
+## How Metrics Are Calculated
 
-### How to Actually Implement Overcommit in TAS
+### Dashboard Tab (Live Data)
 
-**Location:** Ops Manager → TAS/TPCF Tile → **Advanced Features**
+| Metric | Formula | Data Source |
+|--------|---------|-------------|
+| **Total Cells** | Count of Diego cell VMs | BOSH API: `bosh vms` |
+| **Utilization %** | `(Total Used Memory / Total Cell Capacity) × 100` | BOSH vitals + Log Cache |
+| **Avg CPU %** | `Sum(cell.cpu_percent) / cell_count` | BOSH API: VM vitals |
+| **Unused Memory** | `Sum(app.requested_mb × instances) - Sum(app.actual_mb × instances)` | CF API + Log Cache |
 
-Look for these fields:
+**Data flow:** BOSH Director → Backend → Frontend
 
-- **Diego Cell memory capacity** (in MB)
-- **Diego Cell disk capacity** (in MB)
+- Cell capacity: BOSH deployment manifest (VM type memory)
+- Cell vitals: BOSH `/vms?vitals=true` endpoint
+- App quotas: CF API `/v3/apps` and `/v3/processes`
+- Actual memory: Log Cache gauge metrics (`memory_bytes`)
 
-**How it works:** You enter the **total amount** Diego should advertise, not a multiplier. So if your cells are 32 GB VMs and you want 1.5x overcommit, enter `49152` MB.
+### Scenario Analysis Tab (Calculated)
 
-| Cell VM Size | 1.0x (no overcommit) | 1.3x | 1.5x | 2.0x |
-|--------------|---------------------|------|------|------|
-| 32 GB | 32768 MB | 42598 MB | 49152 MB | 65536 MB |
-| 64 GB | 65536 MB | 85197 MB | 98304 MB | 131072 MB |
-| 128 GB | 131072 MB | 170394 MB | 196608 MB | 262144 MB |
+The Scenario Analysis tab displays results in several visual sections:
 
-**Lab Configuration Example:**
+#### Capacity Gauges
 
-A Small Footprint TPCF lab with limited resources:
+Circular gauges showing utilization percentages with color-coded status:
 
-- **Cell VM:** 4 vCPU, 16 GB RAM (16,384 MB)
-- **Diego Cell memory capacity:** 61,440 MB
-- **Calculated ratio:** 61,440 ÷ 16,384 = **3.75x overcommit**
+| Gauge | Formula | Thresholds |
+|-------|---------|------------|
+| **N-1 Host Capacity** | `(Cell Memory + Platform VMs) / N-1 Capacity × 100` | Warning: 75%, Critical: 85% |
+| **Memory Utilization** | `App Memory / App Capacity × 100` | Warning: 80%, Critical: 90% |
+| **Disk Utilization** | `App Disk / Disk Capacity × 100` | Warning: 80%, Critical: 90% |
+| **Staging Capacity** | Raw count of free 4GB chunks | Healthy: ≥20, Limited: 10-19, Constrained: <10 |
 
-This aggressive ratio maximizes density on constrained lab hardware. Works because lab apps typically have low utilization. **Not recommended for production** - you'd see OOM kills under real traffic.
+Where:
+- **N-1 Capacity** = Total cluster memory minus one host's memory
+- **App Capacity** = `cells × (cell_memory_gb - 7% overhead)`
+- **Free Chunks** = `(App Capacity - App Memory) / 4 GB`
 
-| Ratio | Risk Level | Typical Use |
-|-------|------------|-------------|
-| 1.0-1.3x | Low | Production, mission-critical |
-| 1.5-2.0x | Medium | Dev/test, well-understood workloads |
-| 2.0-3.0x | High | Labs, demos, low-traffic environments |
-| 3.0x+ | Very High | Labs with minimal app utilization |
+#### TPS Performance
 
-**VMware's official guidance:**
+Compares current vs proposed scheduler throughput with status indicators. See [TPS Performance (Modeled)](#tps-performance-modeled) below.
 
-> "Because of the risk of app failure and the deployment specific nature of disk and memory use, VMware has no recommendation for how much, if any, memory or disk space to overcommit."
+#### Metric Scorecards
 
-**The risk:** If apps spike memory simultaneously, the Linux OOM killer activates, Garden containers get killed, and Diego attempts to reschedule them. If no capacity exists, apps stay down.
+Grid of cards showing current → proposed values with change indicators:
 
-**Documentation:**
+| Scorecard | Formula | Notes |
+|-----------|---------|-------|
+| **Cell Count** | Direct count | Number of Diego cell VMs |
+| **App Capacity** | `cells × (cell_memory - 7% overhead)` | Total memory available for apps |
+| **Fault Impact** | `Total App Instances / Cell Count` | Apps displaced if one cell fails |
+| **Instances/Cell** | `Total App Instances / Cell Count` | Distribution density |
 
-- [Installing and Configuring TAS for VMs - EAR 6.0](https://techdocs.broadcom.com/us/en/vmware-tanzu/platform/elastic-application-runtime/6-0/eart/installing.html)
-- [Installing and Configuring EAR Windows 10.3](https://techdocs.broadcom.com/us/en/vmware-tanzu/platform/elastic-application-runtime/10-3/eart/installing.html)
+#### Cell Configuration Change
+
+Visual comparison of cell specs (vCPU × GB) between current and proposed, showing:
+- Current cell size and count
+- Proposed cell size and count
+- Redundancy change indicator (improved/reduced/no change)
+- Capacity change summary in GB
+
+#### Advanced Options
+
+Expandable panel with configuration overrides:
+
+**Memory Overhead**
+- Slider: 1% to 20% (default: 7%)
+- Adjusts the percentage of cell memory reserved for Garden runtime and system processes
+- Formula: `App Capacity = cells × (cell_memory × (1 - overhead%))`
+- The 7% default is an empirical estimate; verify against your actual cell utilization if precision matters
+
+**Add Hypothetical App**
+- Model the impact of deploying a new application before actually deploying it
+- Configure: app name, instance count, memory per instance, disk per instance
+- When enabled, adds to total app memory/disk/instances in calculations
+- Useful for capacity planning: "Can my foundation handle this new workload?"
+
+**TPS Performance Curve**
+- Customize the scheduler throughput benchmark data points
+- Each point maps cell count → expected TPS
+- Default values are baseline estimates from internal benchmarks
+- Add/remove points, adjust values to match your observed scheduler performance
+- See [TPS Performance (Modeled)](#tps-performance-modeled) for details on the curve
+
+### TPS Performance (Modeled)
+
+TPS is **not a live metric**. It's estimated from Diego benchmark data using linear interpolation:
+
+```text
+Benchmark curve (default):
+  1 cell   →    284 TPS
+  3 cells  →  1,964 TPS (peak)
+  9 cells  →  1,932 TPS
+  100 cells → 1,389 TPS
+  210 cells →   104 TPS
+```
+
+The curve models BBS scheduler coordination overhead as cell count increases. Values between points are interpolated. Beyond the curve, TPS degrades proportionally.
+
+**Important:** The default curve is a baseline estimate derived from internal platform engineering benchmarks. Actual TPS varies significantly based on infrastructure, network latency, database backend, and workload characteristics. **We recommend validating against your own environment** and customizing the curve in Advanced Options to match observed performance.
+
+**References:**
+- [Diego Scaling & Performance Tuning](https://github.com/cloudfoundry/diego-release/blob/develop/docs/030-scaling-and-performance-tuning.md) - Official guidance on benchmarking methodology and VM sizing
+- [Diego Performance Measurement Proposal](https://github.com/cloudfoundry/diego-notes/blob/main/proposals/measuring_performance.md) - Explains how Diego performance benchmarks are structured
+
+**Status thresholds:**
+- Optimal: ≥80% of peak TPS
+- Degraded: 50-79% of peak TPS
+- Critical: <50% of peak TPS
 
 ---
 
 ## Data Sources
 
-| Mode | Source | Notes |
-|------|--------|-------|
-| **Mock Data** | Hardcoded sample data | For demos and UI development |
-| **Live Data** | Backend API (`/api/dashboard`) | Real metrics from CF/BOSH/vSphere |
-
-The backend aggregates data from:
-
-- **Cloud Foundry API** - App instances, memory quotas
-- **BOSH** - Diego cell VMs, capacity
-- **vSphere** (optional) - VM-level metrics
+| Source | Description |
+|--------|-------------|
+| **CF API** | App instances, memory quotas, process stats |
+| **BOSH** | Diego cell VMs, capacity, vitals |
+| **Log Cache** | Real-time container memory metrics |
+| **vSphere** (optional) | VM-level infrastructure metrics |
 
 ---
 
-## Quick Formulas
-
-```console
-Utilization % = (Total Used Memory / Total Cell Capacity) × 100
-
-Unused Memory = Sum(App Requested × Instances) - Sum(App Actual × Instances)
-
-Overhead % = ((Requested - Actual) / Requested) × 100
-
-Recommended Quota = Actual Usage × 1.2
-
-Overcommit Capacity = Physical Capacity × Overcommit Ratio
-```
-
----
-
-## Common Customer Questions
+## Common Questions
 
 **Q: Why is utilization low but we're told we need more capacity?**
 A: Look at Allocated vs Used. High allocation with low utilization means apps are over-provisioned. Right-size apps before adding cells.
@@ -321,338 +443,121 @@ A: Sort by Potential Savings (overhead × instances). Apps with high instance co
 
 ---
 
-# Scenario Analysis Tab
+## Metric Scorecard Status Thresholds
 
-The Scenario Analysis tab answers: **"Will my workload fit if I change my cell configuration?"**
+The metric scorecards in the results section use color-coded status badges to indicate health:
 
----
+| Status | Color | Meaning |
+|--------|-------|---------|
+| **good** | Cyan | Within healthy limits |
+| **warning** | Amber | Approaching threshold, monitor closely |
+| **critical** | Red | Exceeds safe threshold, action recommended |
 
-## Data Sources (Scenario Tab)
+### Scorecard Thresholds
 
-| Source | Description |
-|--------|-------------|
-| **Upload JSON** | Manual infrastructure data (clusters, cells, apps) |
-| **vSphere Live** | Real-time data from vSphere via backend |
-| **BOSH Live** | Real-time data from BOSH Director via backend |
-| **Sample Data** | Pre-loaded example datasets for demos |
+| Scorecard | Warning Threshold | Critical Threshold | Notes |
+|-----------|-------------------|-------------------|-------|
+| **Cell Count** | — | — | Informational only; no status thresholds |
+| **App Capacity** | — | — | Informational only; no status thresholds |
+| **Fault Impact** | ≥25 apps/cell | ≥50 apps/cell | Lower is better; high values mean larger blast radius |
+| **Instances/Cell** | ≥30 | ≥50 | Lower is better; high density increases failure impact |
 
-Data is cached in localStorage so it persists across browser sessions.
-
----
-
-## Proposed Configuration Inputs
-
-### Resource Types to Analyze
-
-You can select which resources to include in the analysis:
-
-| Resource | What It Analyzes |
-|----------|------------------|
-| **Memory** | RAM capacity and utilization (always recommended) |
-| **CPU** | vCPU allocation (coming soon) |
-| **Disk** | Persistent disk capacity per cell |
-
-### VM Size Presets
-
-Common Diego cell VM sizes:
-
-| Preset | vCPU | Memory | Use Case |
-|--------|------|--------|----------|
-| Small | 4 | 32 GB | Dev/test, low-density |
-| Medium | 8 | 64 GB | General purpose |
-| Large | 16 | 128 GB | High-density production |
-| Custom | User-defined | User-defined | Specific requirements |
-
-### Cell Count
-
-Number of Diego cells in the proposed configuration. Start with your current count and adjust to see impact.
+**Note:** Cell Count and App Capacity display status based on the direction of change (improvement vs regression) rather than absolute thresholds. These metrics don't have inherently "bad" values—500 cells isn't worse than 50 cells; it depends on your workload requirements.
 
 ---
 
-## Advanced Options
+## Recommendations Reference
 
-### Memory Overhead %
+The Recommendations section displays warnings and suggestions based on your proposed configuration. Each message is triggered by a specific metric exceeding a threshold.
 
-System memory reserved for Garden containers and Diego components.
+### N-1 Host Capacity
 
-| Value | Meaning |
-|-------|---------|
-| **7% (default)** | Standard overhead based on TAS documentation |
-| **1-5%** | Aggressive - may cause memory pressure |
-| **10-20%** | Conservative - leaves more buffer for system |
+Measures whether your cluster can survive the loss of one physical ESXi host.
 
-**Customer guidance:** "This is memory Diego reserves for itself before allocating to apps. The default 7% is well-tested. Only adjust if you have specific requirements or are seeing system memory issues."
+| Message | Severity | Triggered When | What It Means |
+|---------|----------|----------------|---------------|
+| **Exceeds N-1 capacity safety margin** | Critical | N-1 Utilization > 85% | If one host fails, remaining hosts cannot accommodate all VMs. Immediate risk of workload loss during host failure. |
+| **Approaching N-1 capacity limits** | Warning | N-1 Utilization > 75% | Getting close to the threshold. A host failure would leave little headroom. Consider adding hosts or reducing cell count. |
 
-### Hypothetical App
+**Formula:** `N-1 Utilization = (Total Cell Memory + Platform VMs) / (Total Cluster Memory - Largest Host Memory) × 100`
 
-Add a theoretical app to see if it would fit in the proposed configuration.
+### Staging Capacity (Free Chunks)
 
-| Field | What It Means |
-|-------|---------------|
-| **App Name** | Identifier for the hypothetical workload |
-| **Instances** | Number of app instances to add |
-| **Memory/Instance** | RAM each instance requires (GB) |
-| **Disk/Instance** | Disk each instance requires (GB) |
+Available 4GB memory chunks for `cf push` staging operations.
 
-**Use case:** "We're planning to deploy a new service with 50 instances at 2GB each. Will it fit without adding cells?"
+| Message | Severity | Triggered When | What It Means |
+|---------|----------|----------------|---------------|
+| **Critical: Low staging capacity** | Critical | Free Chunks < 200 | Deployments will queue significantly. Concurrent `cf push` operations will time out. |
+| **Low staging capacity** | Warning | Free Chunks < 400 | Staging may queue during busy deployment periods. Plan capacity additions before the next release cycle. |
 
-### TPS (Tasks Per Second) Performance Curve
+**Formula:** `Free Chunks = (App Capacity - Total App Memory) / 4 GB`
 
-Models how scheduling throughput (Tasks Per Second) degrades as cell count increases.
+### Cell Memory Utilization
 
-| Cells | Default TPS | Explanation |
-|-------|-------------|-------------|
-| 1 | 284 | Single cell baseline |
-| 3 | 1,964 | Peak efficiency zone |
-| 9 | 1,932 | Still near peak |
-| 100 | 1,389 | Noticeable degradation |
-| 210 | 104 | Severe degradation |
+Percentage of Diego cell memory capacity consumed by running apps.
 
-**Customer insight:** "Diego's scheduler (BBS) slows down with more cells due to coordination overhead. This curve helps predict if your proposed scale will cause scheduling bottlenecks."
+| Message | Severity | Triggered When | What It Means |
+|---------|----------|----------------|---------------|
+| **Cell utilization critically high** | Critical | Utilization > 90% | Near capacity exhaustion. New apps may fail to stage. Existing apps at risk during cell evacuation. |
+| **Cell utilization elevated** | Warning | Utilization > 80% | Limited headroom remaining. Monitor closely and plan capacity expansion. |
 
----
+**Formula:** `Utilization = Total App Memory / App Capacity × 100`
 
-## Results: Overall Status Banner
+### Disk Utilization
 
-The big "Will It Fit?" answer at the top:
+Percentage of Diego cell disk capacity consumed by app droplets and containers.
 
-| Status | Meaning | Action |
-|--------|---------|--------|
-| **✓ YES** (green) | Configuration meets all requirements | Proceed with confidence |
-| **⚠ MAYBE** (amber) | Warnings to review | Check recommendations before proceeding |
-| **✗ NO** (red) | Critical issues or over-capacity | Adjust configuration before proceeding |
+| Message | Severity | Triggered When | What It Means |
+|---------|----------|----------------|---------------|
+| **Disk utilization critically high** | Critical | Disk Utilization > 90% | Near disk exhaustion. Staging failures likely. Apps with local file writes may fail. |
+| **Disk utilization elevated** | Warning | Disk Utilization > 80% | Limited disk headroom. Large droplets or file-heavy apps may encounter issues. |
 
----
+**Formula:** `Disk Utilization = Total App Disk / Disk Capacity × 100`
 
-## Results: Capacity Gauges
+### Scheduling Performance (TPS)
 
-### N-1 Capacity (Shield icon)
+Modeled scheduler throughput based on cell count.
 
-**What it measures:** Infrastructure utilization relative to N-1 host capacity. Can all Diego cell VMs and platform VMs fit on the remaining ESXi hosts if one host fails?
+| Message | Severity | Triggered When | What It Means |
+|---------|----------|----------------|---------------|
+| **Cell count (N) causes severe scheduling degradation (~X TPS)** | Critical | TPS Status = "critical" (< 50% of peak) | Diego's BBS scheduler is overwhelmed by coordination overhead. App starts/restarts will be severely delayed. Consider larger, fewer cells. |
+| **Cell count (N) may cause scheduling latency (~X TPS)** | Warning | TPS Status = "degraded" (50-79% of peak) | Noticeable scheduling delays during scaling events or deployments. Monitor app start times. |
 
-| Value | Status | Meaning |
-|-------|--------|---------|
-| **< 75%** | Good | Safe headroom - vSphere HA can restart all VMs after host failure |
-| **75-85%** | Warning | Tight - may struggle to restart all VMs after host failure |
-| **> 85%** | Critical | At risk - insufficient host capacity to survive a host failure |
+**Reference:** Peak TPS occurs around 3 cells (~1,964 TPS). Performance degrades as cell count increases due to coordination overhead.
 
-**Customer explanation:** "N-1 protection means if any single ESXi host fails, vSphere HA must be able to restart all VMs on the remaining hosts. This gauge shows what percentage of N-1 capacity your Diego cells and platform VMs consume. If it's above 85%, a host failure could mean some VMs can't restart - and that includes your Diego cells running apps."
+### Cell Failure Resilience (Blast Radius)
 
-**Key distinction:** N-1 is about **host** failure (ESXi/infrastructure level), not **cell** failure (Diego VM level). Fault Impact (below) measures the app-level blast radius when a single Diego cell fails.
+Measures the percentage of total capacity at risk if a single Diego cell fails.
 
-### Memory Utilization (Activity icon)
+| Message | Severity | Triggered When | What It Means |
+|---------|----------|----------------|---------------|
+| **High cell failure impact: single cell loss affects X% of capacity** | Critical | Blast Radius > 20% | Very few cells (5 or fewer). A single cell failure has outsized impact on workload capacity. Not recommended for production. |
+| **Elevated cell failure impact: single cell loss affects X% of capacity** | Warning | Blast Radius > 10% | Low cell count (10 or fewer). Consider whether this resilience level is acceptable for your workload criticality. |
 
-**What it measures:** App memory divided by total cell capacity.
+**Formula:** `Blast Radius = 100 / Cell Count`
 
-| Value | Status | Meaning |
-|-------|--------|---------|
-| **< 80%** | Good | Healthy headroom |
-| **80-90%** | Warning | Getting tight |
-| **> 90%** | Critical | Near capacity exhaustion |
+### Resilience Change Indicator
 
-### Disk Utilization (Database icon)
+The cell configuration comparison shows a resilience indicator between current and proposed:
 
-**What it measures:** App disk usage divided by total cell disk capacity.
-
-Same thresholds as Memory Utilization. Only shown if Disk is selected as a resource type.
-
-### Staging Capacity / Free Chunks (Zap icon)
-
-**What it measures:** Available 4GB "chunks" for staging new apps or running tasks.
-
-| Chunks | Status | Meaning |
-|--------|--------|---------|
-| **> 400** | Good | Plenty of staging capacity |
-| **200-400** | Warning | May queue during busy periods |
-| **< 200** | Critical | Staging/task bottleneck likely |
-
-**Customer explanation:** "When you `cf push`, Diego needs a 4GB chunk to build your app (staging). If chunks are low, pushes queue up and deployments slow down. This is separate from running app capacity."
+| Indicator | Blast Radius | Cell Count | Meaning |
+|-----------|--------------|------------|---------|
+| **✓ Low risk** | ≤ 5% | 20+ cells | Highly resilient; single cell failures have minimal impact |
+| **⚠ Moderate risk** | 5-15% | 7-20 cells | Acceptable for most workloads; monitor during failures |
+| **⚠ High risk** | > 15% | < 7 cells | Significant impact from single failures; consider for dev/test only |
 
 ---
 
-## Results: TPS Performance
+## Quick Reference: All Thresholds
 
-### What is TPS?
-
-**TPS = Tasks Per Second** - the rate at which Diego's scheduler (BBS - Bulletin Board System) can place app instances onto cells.
-
-A "task" in this context includes:
-
-- Starting a new app instance (`cf push`, `cf start`)
-- Stopping an instance (`cf stop`, `cf delete`)
-- Scaling (`cf scale`)
-- Restaging (`cf restage`)
-- Crash recovery (Diego automatically restarts crashed containers)
-- Rolling deployments
-
-### Why TPS Matters
-
-Diego's BBS scheduler is the central brain that decides which cell runs each app instance. When you `cf push`, BBS must:
-
-1. Find cells with enough memory, disk, and available ports
-2. Coordinate with all cells via the Locket service (distributed locking)
-3. Update the desired state in the database
-4. Wait for cells to claim and run the work
-
-**The bottleneck:** BBS must coordinate across ALL cells. More cells = more coordination overhead = slower scheduling.
-
-### The TPS Curve
-
-The tool uses a performance curve based on Diego benchmarks:
-
-| Cell Count | TPS | Notes |
-|------------|-----|-------|
-| 1 | 284 | Single cell baseline |
-| 3 | 1,964 | **Peak efficiency** - sweet spot |
-| 9 | 1,932 | Still near peak |
-| 100 | 1,389 | ~30% degradation |
-| 210 | 104 | **Severe degradation** - 95% drop from peak |
-
-**Key insight:** Peak TPS occurs around 3-10 cells. Beyond ~50-100 cells, scheduling overhead becomes significant. At 200+ cells, the scheduler can become a bottleneck.
-
-### Impact on Platform Operations
-
-| TPS Level | User Experience |
-|-----------|-----------------|
-| **High (>1500)** | `cf push` completes quickly, scaling is instant, crash recovery is fast |
-| **Medium (500-1500)** | Noticeable delays during busy periods, but acceptable |
-| **Low (100-500)** | Slow deployments, scaling takes seconds instead of milliseconds |
-| **Critical (<100)** | Deployment queues build up, autoscaling can't keep up with demand |
-
-### Real-World Scenarios
-
-**Scenario 1: Burst deployments**
-
-A team runs CI/CD pipelines that push 50 apps simultaneously. At 1,964 TPS, this completes in ~0.5 seconds of scheduler time. At 104 TPS, it takes ~10 seconds - and if other teams are also deploying, you get queuing.
-
-**Scenario 2: Crash storms**
-
-A shared dependency fails, crashing 500 app instances. Diego tries to restart them all. At high TPS, recovery is fast. At low TPS, apps stay down longer while waiting for scheduler capacity.
-
-**Scenario 3: Autoscaling response**
-
-Traffic spike triggers autoscaler to add 100 instances. If TPS is degraded, the scaling response is delayed, and users experience poor performance until instances come online.
-
-### Results Display
-
-Shows estimated scheduling throughput for current vs proposed configuration.
-
-| Field | Meaning |
-|-------|---------|
-| **Current TPS** | Scheduling rate with current cell count |
-| **Proposed TPS** | Projected rate with proposed cell count |
-| **Status** | optimal (green) / degraded (amber) / critical (red) |
-| **Change %** | Improvement or degradation percentage |
-
-### TPS Status Thresholds
-
-| Status | % of Peak TPS | Meaning |
-|--------|---------------|---------|
-| **Optimal** | ≥ 80% | Scheduler performing well |
-| **Degraded** | 50-79% | Noticeable slowdown in cf push/restage |
-| **Critical** | < 50% | Severe scheduling delays |
-
-### Optimization Strategies
-
-| Problem | Solution |
-|---------|----------|
-| Too many small cells | Use fewer, larger cells (e.g., 50×64GB instead of 200×16GB) |
-| Need more capacity but TPS is degraded | Scale up cell size, not cell count |
-| Already at max cell size | Consider multiple foundations or isolation segments with separate BBS |
-| Temporary burst needs | Accept degraded TPS during peak, right-size for steady state |
-
-### Customer Talking Point
-
-> "There's a tradeoff between fault tolerance and scheduler performance. More cells means smaller blast radius when one fails, but Diego's scheduler has to coordinate across all of them. Past 100 cells, you'll see scheduling slow down. If you need more capacity, consider larger cells instead of more cells - or split into multiple foundations."
-
----
-
-## Results: Metric Scorecards
-
-| Metric | What It Means | Good Direction |
-|--------|---------------|----------------|
-| **Cell Count** | Number of Diego cell VMs | Depends on strategy |
-| **App Capacity** | Total memory available for apps | Higher is more headroom |
-| **Fault Impact** | Apps displaced if one cell fails | Lower is better |
-| **Instances/Cell** | Average app instances per cell | Lower = more distributed |
-
-### Fault Impact Deep Dive
-
-**Calculation:** `total_app_instances / cell_count`
-
-| Value | Risk Level | Meaning |
-|-------|------------|---------|
-| **< 25** | Low | Failure affects few apps |
-| **25-50** | Medium | Moderate blast radius |
-| **> 50** | High | Single failure = major impact |
-
-**Customer explanation:** "If Fault Impact is 75, losing one cell displaces 75 app instances that must reschedule to surviving cells. If those cells are already at 85% utilization, you have a problem."
-
----
-
-## Results: Cell Configuration Change
-
-Visual comparison showing:
-
-| Element | Description |
-|---------|-------------|
-| **Current** | Existing cell spec (vCPU × GB) and count |
-| **Proposed** | New cell spec and count |
-| **Arrow indicator** | "More redundant" / "Less redundant" / "No change" |
-| **Capacity Change** | Net change in total GB |
-| **Utilization Change** | How utilization % shifts |
-
-**Redundancy logic:**
-
-- More cells = more redundant (failure affects smaller portion)
-- Fewer, larger cells = less redundant (failure has bigger impact)
-
----
-
-## Results: Warnings & Recommendations
-
-Contextual guidance based on the analysis:
-
-| Severity | Meaning | Example |
-|----------|---------|---------|
-| **Critical** (red) | Must fix before proceeding | "Utilization exceeds 100% - insufficient capacity" |
-| **Warning** (amber) | Should address | "N-1 utilization above 85% - limited failure tolerance" |
-| **Info** (blue) | Advisory | "Consider larger cells to improve TPS" |
-
----
-
-## Scenario Analysis Formulas
-
-```text
-App Capacity = (Cell Memory × Cell Count) × (1 - Overhead%)
-
-N-1 Host Capacity = (Host Count - 1) × Memory per Host
-N-1 Utilization = (Total Cell Memory + Platform VMs Memory) / N-1 Host Capacity × 100
-
-Free Chunks = floor((Total Available Memory) / 4GB)
-
-Fault Impact = Total App Instances / Cell Count
-
-TPS = interpolated from TPS curve based on cell count
-```
-
-**Note on N-1:** The N-1 calculation is based on ESXi **host** count, not Diego cell count. This measures whether vSphere HA can restart all VMs if one host fails.
-
----
-
-## Common Scenario Questions
-
-**Q: I want to move from 20×32GB cells to 10×64GB cells. Is this okay?**
-A: Total capacity is the same (640GB), but check Fault Impact and N-1 Utilization. Fewer cells = each failure hurts more.
-
-**Q: Why does TPS go down when I add more cells?**
-A: Diego's scheduler (BBS) has coordination overhead. Past ~50-100 cells, you may see scheduling slowdowns. The TPS curve models this.
-
-**Q: What's a good starting point for cell sizing?**
-A: 8 vCPU × 64GB is a solid general-purpose size. Larger cells (16×128) reduce scheduler overhead but increase fault impact.
-
-**Q: How do I model adding a new application?**
-A: Use Advanced Options → Add Hypothetical App. Enter the instance count and memory/disk requirements, then run the analysis.
-
-**Q: The analysis says "MAYBE" - what should I do?**
-A: Review the warnings section. Common issues: N-1 too tight, fault impact too high, or staging chunks too low. Adjust cell count or size accordingly.
+| Metric | Good | Warning | Critical |
+|--------|------|---------|----------|
+| N-1 Utilization | < 75% | 75-85% | > 85% |
+| Memory Utilization | < 80% | 80-90% | > 90% |
+| Disk Utilization | < 80% | 80-90% | > 90% |
+| Free Chunks | ≥ 400 | 200-399 | < 200 |
+| TPS Performance | ≥ 80% peak | 50-79% peak | < 50% peak |
+| Blast Radius | ≤ 5% | 5-20% | > 20% |
+| Fault Impact | < 25 | 25-49 | ≥ 50 |
+| Instances/Cell | < 30 | 30-49 | ≥ 50 |
+| vCPU:pCPU Ratio | ≤ 4:1 | 4:1-8:1 | > 8:1 |
