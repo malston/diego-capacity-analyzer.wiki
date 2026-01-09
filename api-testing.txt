@@ -1,0 +1,35 @@
+curl -s http://localhost:8080/api/health | jq
+curl -s http://localhost:8080/api/dashboard | python3 -c "import json,sys; d=json.load(sys.stdin); print('App segments:', set(a.get('isolation_segment','') for a in d.get('apps',[])))"
+curl -s http://localhost:8080/api/dashboard | jq
+curl -s http://localhost:8080/api/infrastructure/status 2>/dev/null || echo "Backend not reachable"
+curl -s http://localhost:8080/api/infrastructure 2>/dev/null || echo "Failed to fetch data"
+curl -s http://localhost:8080/api/bottleneck | jq
+curl -s http://localhost:8080/api/recommendations | jq
+curl -X POST http://localhost:8080/api/scenario/compare \\n    -H "Content-Type: application/json" \\n    -d '{\n      "proposed_cell_memory_gb": 64,\n      "proposed_cell_cpu": 4,\n      "proposed_cell_count": 50\n    }' | jq
+curl -X POST http://localhost:8080/api/scenario/compare \\n    -H "Content-Type: application/json" \\n    -d '{\n      "proposed_cell_memory_gb": 64,\n      "proposed_cell_cpu": 4,\n      "proposed_cell_count": 50\n    }' | jq
+curl -X POST http://localhost:8080/api/infrastructure/manual \\n    -H "Content-Type: application/json" \\n    -d '{\n      "name": "Test Environment",\n      "clusters": [{\n        "name": "cluster-01",\n        "host_count": 4,\n        "memory_gb_per_host": 1024,\n        "cpu_cores_per_host": 64,\n        "diego_cell_count": 100,\n        "diego_cell_memory_gb": 32,\n        "diego_cell_cpu": 4,\n        "diego_cell_disk_gb": 100\n      }],\n      "total_app_memory_gb": 2800,\n      "total_app_disk_gb": 4000\n    }'
+
+
+
+
+I noticed that the curl results include cache while the cli does not. For example:
+```sh
+❯ curl -s http://localhost:8080/api/health | jq
+{
+  "bosh_api": "ok",
+  "cache_status": {
+    "apps_cached": false,
+    "cells_cached": false
+  },
+  "cf_api": "ok"
+}
+```
+```sh
+❯ ./diego-capacity health --json | jq
+{
+  "backend": "http://localhost:8080",
+  "bosh": "ok",
+  "cf_api": "ok"
+}
+```
+was this intentional?
